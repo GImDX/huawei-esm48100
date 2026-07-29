@@ -1,0 +1,75 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bootstrap:
+    name: Bootstrap (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Test Linux bootstrap
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          bash scripts/setup-venv.sh --python "$(command -v python)"
+          .venv/bin/python -m pytest
+      - name: Test Windows bootstrap
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $python = (Get-Command python.exe).Source
+          .\scripts\setup-venv.ps1 -Python $python
+          .\.venv\Scripts\python.exe -m pytest
+
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - run: python -m pip install -e ".[test]"
+      - run: python -m ruff check .
+      - run: python -m pytest
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: python -m pip install --upgrade build twine
+      - run: python -m build
+      - run: python -m twine check dist/*
+      - name: Smoke-test built wheel
+        shell: bash
+        run: |
+          python -m venv .package-test
+          .package-test/bin/python -m pip install dist/*.whl
+          .package-test/bin/python -c "import huawei_esm48100"
+          .package-test/bin/python -m huawei_esm48100.cli --help
