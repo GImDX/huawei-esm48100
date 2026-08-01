@@ -95,6 +95,11 @@ class StreamRtuTransport(RtuTransport):
 
     async def connect(self) -> None:
         """Open the underlying stream if necessary."""
+        async with self._lock:
+            await self._connect_unlocked()
+
+    async def _connect_unlocked(self) -> None:
+        """Open the stream while the caller owns the transport lock."""
         if self._reader is not None and self._writer is not None:
             return
         try:
@@ -105,7 +110,7 @@ class StreamRtuTransport(RtuTransport):
                 await asyncio.sleep(self.connect_delay)
         except (OSError, TimeoutError) as err:
             self.diagnostics.connection_errors += 1
-            await self.close()
+            await self._close_unlocked()
             raise EsmConnectionError(f"Unable to open RTU transport: {err}") from err
 
     async def transact(self, request: bytes) -> bytes:
@@ -113,7 +118,7 @@ class StreamRtuTransport(RtuTransport):
         if not self.allow_unsafe_requests:
             ensure_read_only_request(request)
         async with self._lock:
-            await self.connect()
+            await self._connect_unlocked()
             assert self._reader is not None
             assert self._writer is not None
             await self._wait_for_inter_frame_delay()
@@ -136,7 +141,7 @@ class StreamRtuTransport(RtuTransport):
                     return response
             except ProtocolError:
                 self.diagnostics.framing_errors += 1
-                await self.close()
+                await self._close_unlocked()
                 raise
             except TimeoutError as err:
                 self.diagnostics.timeouts += 1
@@ -146,7 +151,7 @@ class StreamRtuTransport(RtuTransport):
                 ) from err
             except (OSError, asyncio.IncompleteReadError) as err:
                 self.diagnostics.connection_errors += 1
-                await self.close()
+                await self._close_unlocked()
                 raise EsmConnectionError(
                     f"RTU transaction did not complete: {err}"
                 ) from err
@@ -348,6 +353,11 @@ class StreamRtuTransport(RtuTransport):
 
     async def close(self) -> None:
         """Close the stream."""
+        async with self._lock:
+            await self._close_unlocked()
+
+    async def _close_unlocked(self) -> None:
+        """Close the stream while the caller owns the transport lock."""
         writer = self._writer
         self._reader = None
         self._writer = None

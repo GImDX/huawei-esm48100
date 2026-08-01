@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "huawei-esm48100"
-version = "0.1.0"
+version = "0.1.1"
 description = "Async protocol library for Huawei ESM-48100 batteries"
 readme = "README.md"
 requires-python = ">=3.12"

@@ -41,6 +41,20 @@ class ByteStreamReader:
         return result
 
 
+class GatedByteStreamReader(ByteStreamReader):
+    """Hold the first response read until the test releases it."""
+
+    def __init__(self, data: bytes) -> None:
+        super().__init__(data)
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def readexactly(self, count: int) -> bytes:
+        self.started.set()
+        await self.release.wait()
+        return await super().readexactly(count)
+
+
 class RecoveryTransport(StreamRtuTransport):
     """Concrete stream transport used only for recovery tests."""
 
@@ -179,6 +193,33 @@ async def test_transaction_waits_between_complete_rtu_frames() -> None:
 
     assert len(writer.write_times) == 2
     assert writer.write_times[1] - writer.write_times[0] >= 0.009
+
+
+async def test_close_waits_for_active_transaction() -> None:
+    """Closing cannot clear a reader that an active transaction still uses."""
+    request = bytes.fromhex("D6 03 00 00 00 01 96 2D")
+    response = bytes.fromhex("D6 03 02 14 C6 43 04")
+    transport = RecoveryTransport(timeout=0.1)
+    reader = GatedByteStreamReader(response)
+    writer = FakeWriter()
+    transport._reader = reader
+    transport._writer = writer
+
+    transaction = asyncio.create_task(transport.transact(request))
+    await asyncio.wait_for(reader.started.wait(), timeout=1)
+    close = asyncio.create_task(transport.close())
+    await asyncio.sleep(0)
+
+    assert close.done() is False
+    assert transport._reader is reader
+
+    reader.release.set()
+    assert await asyncio.wait_for(transaction, timeout=1) == response
+    await asyncio.wait_for(close, timeout=1)
+
+    assert writer.closed is True
+    assert transport._reader is None
+    assert transport._writer is None
 
 
 def test_serial_transport_calculates_safe_inter_frame_delay() -> None:
